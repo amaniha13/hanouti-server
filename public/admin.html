@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مدير التراخيص - حانوتي</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f6f9;
+            margin: 0;
+            padding: 20px;
+            color: #333;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        h1 {
+            color: #2c3e50;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+        }
+
+        input {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            box-sizing: border-box;
+        }
+
+        button {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            width: 100%;
+            font-size: 16px;
+            transition: background 0.3s;
+        }
+
+        button:hover {
+            background-color: #2980b9;
+        }
+
+        .result {
+            margin-top: 30px;
+            padding: 20px;
+            background-color: #e8f6f3;
+            border: 1px solid #a2d9ce;
+            border-radius: 5px;
+            display: none;
+        }
+
+        .license-key {
+            font-family: monospace;
+            font-size: 24px;
+            font-weight: bold;
+            color: #16a085;
+            text-align: center;
+            margin: 15px 0;
+            word-break: break-all;
+        }
+
+        .actions {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin-top: 15px;
+        }
+
+        .action-btn {
+            padding: 8px 15px;
+            border-radius: 4px;
+            text-decoration: none;
+            font-size: 14px;
+            cursor: pointer;
+            border: none;
+            color: white;
+            text-align: center;
+            display: inline-block;
+        }
+
+        .btn-copy {
+            background-color: #95a5a6;
+        }
+
+        .btn-email {
+            background-color: #27ae60;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 40px;
+        }
+
+        th,
+        td {
+            padding: 12px;
+            text-align: right;
+            border-bottom: 1px solid #ddd;
+        }
+
+        th {
+            background-color: #f8f9fa;
+        }
+
+        .status-active {
+            color: green;
+            font-weight: bold;
+        }
+
+        .status-inactive {
+            color: #f39c12;
+            font-weight: bold;
+        }
+
+        #loginSection {
+            display: block;
+        }
+
+        #dashboardSection {
+            display: none;
+        }
+
+        .logout-btn {
+            background-color: #e74c3c;
+            width: auto;
+            float: left;
+            margin-bottom: 20px;
+            font-size: 14px;
+            padding: 8px 15px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>نظام إدارة تراخيص حانوتي</h1>
+
+        <!-- Login Section -->
+        <div id="loginSection">
+            <div class="card">
+                <h2>تسجيل الدخول</h2>
+                <div class="form-group">
+                    <label for="password">كلمة المرور</label>
+                    <input type="password" id="password" placeholder="أدخل كلمة المرور">
+                </div>
+                <button onclick="login()">دخول</button>
+            </div>
+        </div>
+
+        <!-- Dashboard Section -->
+        <div id="dashboardSection">
+            <button class="logout-btn" onclick="logout()">تسجيل الخروج</button>
+            <div style="clear: both;"></div>
+
+            <h2>توليد رخصة جديدة</h2>
+            <div class="form-group">
+                <label for="customerName">اسم العميل</label>
+                <input type="text" id="customerName" placeholder="اسم العميل">
+            </div>
+            <div class="form-group">
+                <label for="email">البريد الإلكتروني</label>
+                <input type="email" id="email" placeholder="email@example.com">
+            </div>
+            <button onclick="generateLicense()">توليد رخصة</button>
+
+            <div id="result" class="result">
+                <h3>تم توليد الرخصة بنجاح!</h3>
+                <div id="licenseKey" class="license-key"></div>
+                <div class="actions">
+                    <button class="action-btn btn-copy" onclick="copyToClipboard()">نسخ الكود</button>
+                    <a id="emailLink" class="action-btn btn-email" target="_blank">إرسال بالبريد</a>
+                </div>
+            </div>
+
+            <hr style="margin: 40px 0; border: 0; border-top: 1px solid #ddd;">
+
+            <h2>تغيير كلمة المرور</h2>
+            <div class="form-group">
+                <label for="newPassword">كلمة المرور الجديدة</label>
+                <input type="password" id="newPassword" placeholder="أدخل كلمة المرور الجديدة">
+            </div>
+            <button onclick="changePassword()" style="background-color: #2c3e50;">تحديث كلمة المرور</button>
+
+            <h2>التراخيص المسجلة</h2>
+            <table id="licensesTable">
+                <thead>
+                    <tr>
+                        <th>العميل</th>
+                        <th>كود الرخصة</th>
+                        <th>الحالة</th>
+                        <th>تاريخ التفعيل</th>
+                        <th>مرتبط بجهاز؟</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- Licenses will be loaded here -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = '/api';
+        let token = localStorage.getItem('admin_token');
+
+        // Check if user is already logged in
+        if (token) {
+            showDashboard();
+        }
+
+        async function login() {
+            const password = document.getElementById('password').value;
+            if (!password) {
+                alert('يرجى إدخال كلمة المرور');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_URL}/login`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ password })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    token = data.token;
+                    localStorage.setItem('admin_token', token);
+                    showDashboard();
+                } else {
+                    alert('كلمة المرور غير صحيحة');
+                }
+            } catch (error) {
+                console.error('Login error:', error);
+                alert('حدث خطأ في الاتصال');
+            }
+        }
+
+        function logout() {
+            token = null;
+            localStorage.removeItem('admin_token');
+            document.getElementById('loginSection').style.display = 'block';
+            document.getElementById('dashboardSection').style.display = 'none';
+            document.getElementById('password').value = '';
+        }
+
+        function showDashboard() {
+            document.getElementById('loginSection').style.display = 'none';
+            document.getElementById('dashboardSection').style.display = 'block';
+            loadLicenses();
+        }
+
+        async function generateLicense() {
+            const customerName = document.getElementById('customerName').value;
+            const email = document.getElementById('email').value;
+
+            if (!customerName) {
+                alert('يرجى إدخال اسم العميل');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_URL}/generate-license`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: JSON.stringify({ customerName, email })
+                });
+
+                if (response.status === 401) {
+                    logout();
+                    return;
+                }
+
+                const data = await response.json();
+
+                if (data.licenseKey) {
+                    document.getElementById('result').style.display = 'block';
+                    document.getElementById('licenseKey').innerText = data.licenseKey;
+
+                    // Setup email link
+                    const subject = encodeURIComponent('كود تفعيل تطبيق حانوتي');
+                    const body = encodeURIComponent(`مرحباً ${customerName}،\n\nشكراً لشرائك تطبيق حانوتي.\n\nكود التفعيل الخاص بك هو:\n${data.licenseKey}\n\nيرجى إدخال هذا الكود في صفحة التفعيل بالتطبيق.\n\nمع تحيات فريق حانوتي.`);
+                    const mailto = `mailto:${email}?subject=${subject}&body=${body}`;
+                    document.getElementById('emailLink').href = mailto;
+
+                    loadLicenses(); // Refresh table
+                } else {
+                    alert('حدث خطأ أثناء توليد الرخصة');
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                alert('فشل الاتصال بالخادم');
+            }
+        }
+
+        function copyToClipboard() {
+            const key = document.getElementById('licenseKey').innerText;
+            navigator.clipboard.writeText(key).then(() => {
+                alert('تم نسخ الكود للحافظة');
+            });
+        }
+
+        async function changePassword() {
+            const newPassword = document.getElementById('newPassword').value;
+
+            if (!newPassword || newPassword.length < 4) {
+                alert('كلمة المرور يجب أن تكون 4 أحرف على الأقل');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_URL}/change-password`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: JSON.stringify({
+                        newPassword
+                    })
+                });
+
+                if (response.status === 401) {
+                    logout();
+                    return;
+                }
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    alert('تم تحديث كلمة المرور بنجاح');
+                    document.getElementById('newPassword').value = '';
+                } else {
+                    alert('فشل تحديث كلمة المرور: ' + data.error);
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                alert('فشل الاتصال بالخادم');
+            }
+        }
+
+        async function loadLicenses() {
+            try {
+                const response = await fetch(`${API_URL}/licenses`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (response.status === 401) {
+                    logout();
+                    return;
+                }
+
+                const licenses = await response.json();
+
+                const tbody = document.querySelector('#licensesTable tbody');
+                tbody.innerHTML = '';
+
+                licenses.forEach(license => {
+                    const row = document.createElement('tr');
+                    const status = license.device_id ? '<span class="status-active">مفعل</span>' : '<span class="status-inactive">غير مفعل</span>';
+                    const date = license.activated_at ? new Date(license.activated_at).toLocaleDateString('ar-EG') : '-';
+
+                    row.innerHTML = `
+                        <td>${license.customer_name || 'غير محدد'}</td>
+                        <td style="font-family: monospace;">${license.license_key}</td>
+                        <td>${status}</td>
+                        <td>${date}</td>
+                        <td>${license.device_id ? 'نعم' : 'لا'}</td>
+                    `;
+                    tbody.appendChild(row);
+                });
+            } catch (error) {
+                console.error('Error loading licenses:', error);
+            }
+        }
+    </script>
+
+</body>
+
+</html>
