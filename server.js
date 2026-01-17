@@ -1,50 +1,84 @@
 const express = require('express');
 const cors = require('cors');
-const sqlite3 = require('sqlite3').verbose();
+const { Pool } = require('pg');
 const { v4: uuidv4 } = require('uuid');
 require('dotenv').config();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Database setup
-const db = new sqlite3.Database('./hanouti.db', (err) => {
-  if (err) {
-    console.error(err.message);
-  }
-  console.log('Connected to the hanouti database.');
+// Database connection setup
+// Ensure you have a DATABASE_URL in your .env file
+// Example: DATABASE_URL=postgresql://postgres:password@localhost:5432/hanouti
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  console.warn('WARNING: DATABASE_URL environment variable is not set. Please set it in .env');
+}
+
+const pool = new Pool({
+  connectionString: connectionString,
+  ssl: process.env.NODE_ENV === 'production' 
+    ? { rejectUnauthorized: false } 
+    : false
+});
+
+pool.on('error', (err, client) => {
+  console.error('Unexpected error on idle client', err);
+  process.exit(-1);
 });
 
 // Serve static files from 'public' directory
 app.use(express.static('public'));
 
-// Create licenses table if it doesn't exist
-db.run(`CREATE TABLE IF NOT EXISTS licenses (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  license_key TEXT NOT NULL UNIQUE,
-  device_id TEXT,
-  customer_name TEXT,
-  email TEXT,
-  is_active INTEGER DEFAULT 1,
-  activated_at TEXT,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-)`);
+// Initialize Database Tables
+const initDb = async () => {
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS licenses (
+      id SERIAL PRIMARY KEY,
+      license_key TEXT NOT NULL UNIQUE,
+      device_id TEXT,
+      customer_name TEXT,
+      email TEXT,
+      is_active BOOLEAN DEFAULT TRUE,
+      activated_at TIMESTAMP,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )`);
+
+    await pool.query(`CREATE TABLE IF NOT EXISTS admin_config (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    )`);
+
+    // Initialize default password if not exists
+    const { rows } = await pool.query("SELECT value FROM admin_config WHERE key = $1", ['admin_password']);
+    if (rows.length === 0) {
+      await pool.query("INSERT INTO admin_config (key, value) VALUES ($1, $2)", ['admin_password', 'admin123']);
+      console.log("Default admin password set to 'admin123'");
+    }
+    console.log('Connected to the PostgreSQL database and tables initialized.');
+  } catch (err) {
+    console.error('Database initialization error:', err);
+  }
+};
+
+initDb();
 
 app.use(cors());
 app.use(express.json());
 
 // License validation endpoint
-app.post('/api/validate-license', (req, res) => {
+app.post('/api/validate-license', async (req, res) => {
   const { licenseKey, deviceId } = req.body;
 
   if (!licenseKey || !deviceId) {
     return res.status(400).json({ error: 'License key and device ID are required' });
   }
 
-  db.get('SELECT * FROM licenses WHERE license_key = ?', [licenseKey], (err, row) => {
-    if (err) {
-      return res.status(500).json({ error: 'Database error' });
-    }
+  try {
+    const { rows } = await pool.query('SELECT * FROM licenses WHERE license_key = $1', [licenseKey]);
+    const row = rows[0];
+
     if (!row) {
       return res.status(404).json({ valid: false, error: 'Invalid license key' });
     }
@@ -57,19 +91,17 @@ app.post('/api/validate-license', (req, res) => {
 
     if (!row.device_id) {
       // First time validation, associate device ID with license
-      db.run('UPDATE licenses SET device_id = ?, activated_at = CURRENT_TIMESTAMP WHERE license_key = ?', [deviceId, licenseKey], (updateErr) => {
-        if (updateErr) {
-          return res.status(500).json({ error: 'Failed to activate license' });
-        }
-        // Fetch the updated row to get the timestamp
-        db.get('SELECT activated_at FROM licenses WHERE license_key = ?', [licenseKey], (err, updatedRow) => {
-          return res.json({
-            valid: true,
-            message: 'License activated successfully',
-            activated_at: updatedRow ? updatedRow.activated_at : new Date().toISOString(),
-            customer_name: row.customer_name
-          });
-        });
+      const updateRes = await pool.query(
+        'UPDATE licenses SET device_id = $1, activated_at = CURRENT_TIMESTAMP WHERE license_key = $2 RETURNING activated_at', 
+        [deviceId, licenseKey]
+      );
+      const updatedRow = updateRes.rows[0];
+
+      return res.json({
+        valid: true,
+        message: 'License activated successfully',
+        activated_at: updatedRow ? updatedRow.activated_at : new Date().toISOString(),
+        customer_name: row.customer_name
       });
     } else {
       return res.json({
@@ -79,24 +111,13 @@ app.post('/api/validate-license', (req, res) => {
         customer_name: row.customer_name
       });
     }
-  });
+  } catch (err) {
+    console.error('Error validating license:', err);
+    return res.status(500).json({ error: 'Database error' });
+  }
 });
 
 const AUTH_TOKEN = 'hanouti-admin-token-' + uuidv4(); // Simple session token for this run
-
-// Create admin config table
-db.run(`CREATE TABLE IF NOT EXISTS admin_config (
-  key TEXT PRIMARY KEY,
-  value TEXT
-)`);
-
-// Initialize default password if not exists
-db.get("SELECT value FROM admin_config WHERE key = 'admin_password'", (err, row) => {
-  if (!row) {
-    db.run("INSERT INTO admin_config (key, value) VALUES ('admin_password', 'admin123')");
-    console.log("Default admin password set to 'admin123'");
-  }
-});
 
 // Middleware to check authentication
 const authenticate = (req, res, next) => {
@@ -109,67 +130,74 @@ const authenticate = (req, res, next) => {
 };
 
 // Admin Login endpoint
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
   const { password } = req.body;
-  db.get("SELECT value FROM admin_config WHERE key = 'admin_password'", (err, row) => {
-    if (err) return res.status(500).json({ error: 'Database error' });
-
-    const storedPassword = row ? row.value : 'admin123'; // Fallback
+  try {
+    const { rows } = await pool.query("SELECT value FROM admin_config WHERE key = $1", ['admin_password']);
+    const storedPassword = rows.length > 0 ? rows[0].value : 'admin123'; // Fallback
 
     if (password === storedPassword) {
       res.json({ token: AUTH_TOKEN });
     } else {
       res.status(401).json({ error: 'Invalid password' });
     }
-  });
+  } catch (err) {
+    console.error('Login error:', err);
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
 // Change Password endpoint
-app.post('/api/change-password', authenticate, (req, res) => {
+app.post('/api/change-password', authenticate, async (req, res) => {
   const { newPassword } = req.body;
 
   if (!newPassword || newPassword.length < 4) {
     return res.status(400).json({ error: 'Password must be at least 4 characters long' });
   }
 
-  db.run("UPDATE admin_config SET value = ? WHERE key = 'admin_password'", [newPassword], (err) => {
-    if (err) {
-      return res.status(500).json({ error: 'Failed to update password' });
-    }
+  try {
+    await pool.query("UPDATE admin_config SET value = $1 WHERE key = $2", [newPassword, 'admin_password']);
     res.json({ success: true, message: 'Password updated successfully' });
-  });
+  } catch (err) {
+    console.error('Change password error:', err);
+    return res.status(500).json({ error: 'Failed to update password' });
+  }
 });
 
 // License generation endpoint (Protected)
-app.post('/api/generate-license', authenticate, (req, res) => {
+app.post('/api/generate-license', authenticate, async (req, res) => {
   const { customerName, email } = req.body;
 
   // Generate a readable license key: XXXX-XXXX-XXXX-XXXX
   const generateSegment = () => Math.random().toString(36).substring(2, 6).toUpperCase();
   const newLicenseKey = `${generateSegment()}-${generateSegment()}-${generateSegment()}-${generateSegment()}`;
 
-  db.run('INSERT INTO licenses (license_key, customer_name, email) VALUES (?, ?, ?)',
-    [newLicenseKey, customerName || null, email || null],
-    function (err) {
-      if (err) {
-        return res.status(500).json({ error: 'Failed to generate license key' });
-      }
-      res.json({
-        licenseKey: newLicenseKey,
-        customerName,
-        email
-      });
+  try {
+    await pool.query(
+      'INSERT INTO licenses (license_key, customer_name, email) VALUES ($1, $2, $3)',
+      [newLicenseKey, customerName || null, email || null]
+    );
+    
+    res.json({
+      licenseKey: newLicenseKey,
+      customerName,
+      email
     });
+  } catch (err) {
+    console.error('Generate license error:', err);
+    return res.status(500).json({ error: 'Failed to generate license key' });
+  }
 });
 
 // Get all licenses (Protected)
-app.get('/api/licenses', authenticate, (req, res) => {
-  db.all('SELECT * FROM licenses ORDER BY created_at DESC', [], (err, rows) => {
-    if (err) {
-      return res.status(500).json({ error: 'Database error' });
-    }
+app.get('/api/licenses', authenticate, async (req, res) => {
+  try {
+    const { rows } = await pool.query('SELECT * FROM licenses ORDER BY created_at DESC');
     res.json(rows);
-  });
+  } catch (err) {
+    console.error('Get licenses error:', err);
+    return res.status(500).json({ error: 'Database error' });
+  }
 });
 
 
